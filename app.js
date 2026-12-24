@@ -71,7 +71,7 @@ function carregar() {
   catch (e) { localStorage.setItem(CHAVE + '-com-erro-' + Date.now(), t); avisar('Não consegui ler os dados. Guardei uma cópia deles neste aparelho.'); }
 }
 function salvar() {
-  try { localStorage.setItem(CHAVE, JSON.stringify(S)); return true; }
+  try { localStorage.setItem(CHAVE, JSON.stringify(S)); mudouAqui(); return true; }
   catch (e) { avisar('Não consegui salvar. Veja se o celular está com a memória cheia.'); return false; }
 }
 // Faz a mudança, salva e oferece desfazer.
@@ -107,7 +107,7 @@ function garantir(ate) {
     while (s.ate < lim) {
       s.ate = somaMes(s.ate, 1); mudou = true;
       if (s.ate < s.ini) continue;
-      const i = { id: novoId(), t: s.t, d: s.d, l: s.l, c: s.c, v: s.v, f: s.f, data: noDia(s.ate, s.dia), venc: '', pagoEm: null, serie: s.id };
+      const i = { id: `${s.id.slice(0, 32)}-${s.ate}`, t: s.t, d: s.d, l: s.l, c: s.c, v: s.v, f: s.f, data: noDia(s.ate, s.dia), venc: '', pagoEm: null, serie: s.id };
       i.venc = vencDe(i); S.itens.push(i);
     }
   }
@@ -165,7 +165,7 @@ function heroi() {
 function telaInicio() {
   const h = hoje(), l = doMes(mes), E = l.filter(i => i.t === 'e'), G = l.filter(i => i.t === 's');
   const falta = x => { const f = soma(x.filter(i => !i.pagoEm)); return f; };
-  let o = '';
+  let o = avisoNuvem();
   const atras = S.itens.filter(i => i.t === 's' && !i.pagoEm && i.venc < h);
   const perto = S.itens.filter(i => i.t === 's' && !i.pagoEm && i.venc >= h && difDias(h, i.venc) <= 3);
   if (atras.length) o += `<button class="alerta" data-a="verabertas"><span>Atrasado: <span class="n">${rs(soma(atras))}</span> para pagar</span>${I.dir}</button>`;
@@ -406,7 +406,7 @@ function salvarForm() {
   if (fez) { if (msg !== 'Salvo') $('#aviso span').textContent = msg; fechar(); }
 }
 function abrirSaldo(primeira) {
-  abrir(`<form data-f="saldo" novalidate>${primeira ? '<h2 style="font-size:1.35rem;margin:8px 0 0">Quanto dinheiro você tem hoje?</h2><p class="sub">Some a conta do banco e o dinheiro na mão. O app parte desse valor. Tudo o que você lançar fica guardado só neste celular.</p>' : cab('Acertar o saldo') + '<p class="sub">Se o valor do app não bate com o que você tem, coloque aqui o valor certo.</p>'}
+  abrir(`<form data-f="saldo" novalidate>${primeira ? '<h2 style="font-size:1.35rem;margin:8px 0 0">Quanto dinheiro você tem hoje?</h2><p class="sub">Some a conta do banco e o dinheiro na mão. O app parte desse valor.</p>' : cab('Acertar o saldo') + '<p class="sub">Se o valor do app não bate com o que você tem, coloque aqui o valor certo.</p>'}
     <label class="c"><span>Tenho agora</span><input id="v" class="grande" inputmode="numeric" autocomplete="off" value="${rs(primeira ? 0 : Math.max(0, saldo()))}"></label>
     <label class="check"><input id="neg" type="checkbox" ${!primeira && saldo() < 0 ? 'checked' : ''}><span>Estou no negativo</span></label>
     <button class="pri">${primeira ? 'Começar' : 'Salvar'}</button></form>`);
@@ -430,8 +430,8 @@ function abrirCat(id) {
 }
 function abrirAjustes() {
   const c = S.cartao;
-  abrir(`<div class="corpo">${cab('Ajustes')}
-    <section><h2>Cópia dos dados</h2><p class="sub" style="margin-bottom:10px">Seus dados ficam só neste celular. Se ele quebrar ou se você apagar o app, só a cópia traz tudo de volta. Mande para o seu WhatsApp ou e-mail.</p>
+  abrir(`<div class="corpo">${cab('Ajustes')}${blocoNuvem()}
+    <section><h2>Cópia dos dados</h2><p class="sub" style="margin-bottom:10px">${logado() ? 'Uma cópia a mais, por segurança.' : 'Seus dados ficam só neste celular. Se ele quebrar ou se você apagar o app, só a cópia traz tudo de volta.'} Mande para o seu WhatsApp ou e-mail.</p>
       <div style="display:grid;gap:10px"><button class="pri" data-a="backup">Guardar uma cópia</button><button class="sec" data-a="restaurar">Trazer de um arquivo</button><button class="sec" data-a="colar">Colar meu link</button></div>
       <p class="sub" style="margin-top:8px">${S.backup ? `Última cópia: ${dm(S.backup)}/${S.backup.slice(0, 4)}` : 'Nenhuma cópia feita ainda.'}</p><input id="arq" type="file" accept=".json,application/json" hidden></section>
     <form data-f="cartao" style="padding:0" novalidate><h2 style="margin:0">Cartão de crédito</h2><div class="lado"><label class="c"><span>Dia que fecha</span><input id="fecha" type="number" inputmode="numeric" min="1" max="31" value="${c?.fecha || ''}"></label><label class="c"><span>Dia que vence</span><input id="vence" type="number" inputmode="numeric" min="1" max="31" value="${c?.vence || ''}"></label></div><button class="sec">Salvar cartão</button></form>
@@ -506,7 +506,7 @@ const acoes = {
   apagarg: v => { fechar(); mudar(() => { S.guardado = S.guardado.filter(g => g.id !== v); }, 'Apagado'); },
   ant: () => { if (noAno()) { ano--; colSel = null; } else mes = somaMes(mes, -1); desenhar(); },
   prox: () => { const lim = +hoje().slice(0, 4) + 5; if (noAno()) { if (ano < lim) ano++; colSel = null; } else if (mes < `${lim}-12`) mes = somaMes(mes, 1); desenhar(); },
-  novo: () => abrirForm(), fechar, ajustes: abrirAjustes, saldo: () => abrirSaldo(false), cat: abrirCat, backup, colar: abrirColar, restaurar: () => $('#arq').click(),
+  novo: () => abrirForm(), fechar, ajustes: abrirAjustes, saldo: () => abrirSaldo(false), cat: abrirCat, backup, colar: abrirColar, entrar: abrirEntrar, sair, restaurar: () => $('#arq').click(),
   verabertas: () => { mes = mesDe(hoje()); const p = S.itens.filter(i => i.t === 's' && !i.pagoEm).map(i => i.venc).sort()[0]; if (p && mesDe(p) > mes) mes = mesDe(p); acoes.aba('contas'); },
   juntar: () => { const n = recebido; let q = 0; fechar(); if (mudar(() => { q = juntar(n); }, 'Pronto')) $('#aviso span').textContent = q ? `${q} lançamentos acrescentados` : 'Você já tinha tudo desse arquivo'; },
   trocar: () => { const n = recebido; fechar(); mudar(() => { S = n; }, 'Pronto, suas contas estão no app'); navigator.storage?.persist?.(); },
@@ -569,6 +569,8 @@ document.addEventListener('submit', e => {
     if (!v) return avisarNaFolha(f, 'Coloque o valor.');
     if (tira && v > totalGuardado()) return avisarNaFolha(f, 'Você não tem tudo isso guardado.');
     fechar(); mudar(() => { S.guardado.push({ id: novoId(), data: hoje(), v: tira ? -v : v, fora: fora && !tira }); }, tira ? 'Tirado do guardado' : 'Guardado');
+  } else if (f.dataset.f === 'entrar') {
+    entrar(f, q('em').value.trim(), q('se').value);
   } else if (f.dataset.f === 'colar') {
     lerLink(q('link').value).then(ok => { if (!ok) avisarNaFolha(f, 'Não consegui ler esse link. Copie ele inteiro.'); });
   } else if (f.dataset.f === 'meta') {
@@ -593,8 +595,11 @@ addEventListener('storage', e => { if (e.key === CHAVE && !folha.open) { carrega
 let diaVisto = hoje();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && diaVisto !== hoje()) { if (mes === mesDe(diaVisto)) mes = mesDe(hoje()); diaVisto = hoje(); if (!folha.open) desenhar(); } });
 
-carregar();
+carregar(); lerN();
 desenhar();
-if (location.hash.includes('d=')) abrirDoLink(); else if (!S.iniciado) abrirSaldo(true);
+const comLogin = iniciarNuvem();
+if (location.hash.includes('d=')) abrirDoLink(); else if (temNuvem() && !comLogin) abrirEntrar(); else if (!S.iniciado && !comLogin) abrirSaldo(true);
 addEventListener('hashchange', () => { if (location.hash.includes('d=')) abrirDoLink(); });
+// Versão nova do app: recarrega sozinho, se não houver nada aberto.
+if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!folha.open) location.reload(); });
 if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js').catch(() => {});
