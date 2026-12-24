@@ -1,6 +1,6 @@
 // Faz o app abrir sem internet. Ao mudar o app, aumente a versão.
-const V = 'financeiro-v4';
-const ARQ = ['./', 'index.html', 'app.css', 'config.js', 'nuvem.js', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const V = 'financeiro-v5';
+const ARQ = ['./', 'index.html', 'app.css', 'config.js', 'nuvem.js', 'relatorio.js', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(ARQ.map(a => new Request(a, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
@@ -13,9 +13,10 @@ self.addEventListener('fetch', e => {
 });
 self.addEventListener('push', e => {
   let a = {}; try { a = e.data.json(); } catch (x) {}
-  e.waitUntil(self.registration.showNotification(a.titulo || 'Controle Financeiro', { body: a.texto || 'Você tem conta para pagar.', tag: a.marca, icon: 'icon-192.png', data: 1 }));
+  e.waitUntil(self.registration.showNotification(a.titulo || 'Controle Financeiro', { body: a.texto || 'Você tem conta para pagar.', tag: a.marca, icon: 'icon-192.png', data: a.abrir || '' }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(l => l.length ? l[0].focus() : self.clients.openWindow('./')));
+  const url = new URL('./' + (e.notification.data === '#semana' ? '#semana' : ''), self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then(async l => { if (!l.length) return self.clients.openWindow(url); if (url.endsWith('#semana')) await l[0].navigate(url).catch(() => {}); return l[0].focus(); }));
 });

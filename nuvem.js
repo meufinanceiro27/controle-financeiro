@@ -179,7 +179,7 @@ const TAB_AV = '/rest/v1/financeiro_avisos';
 const convite = () => logado() && podeAvisar() && !N.avisos && Notification.permission !== 'denied' ? `<button class="alerta" data-a="ligaravisos"><span>Ligue os avisos de vencimento</span>${I.dir}</button>` : '';
 function blocoAvisos() {
   if (!logado()) return '';
-  const t = !podeAvisar() ? 'Abra o app pelo ícone instalado no celular para poder ligar os avisos.' : Notification.permission === 'denied' ? 'As notificações deste app estão bloqueadas no celular. Libere nas configurações do celular e volte aqui.' : N.avisos ? 'Ligados. Você recebe às 8h da manhã, um dia antes e no dia do vencimento.' : 'Receba um aviso um dia antes e outro no dia do vencimento.';
+  const t = !podeAvisar() ? 'Abra o app pelo ícone instalado no celular para poder ligar os avisos.' : Notification.permission === 'denied' ? 'As notificações deste app estão bloqueadas no celular. Libere nas configurações do celular e volte aqui.' : N.avisos ? 'Ligados. Você recebe às 8h da manhã, um dia antes e no dia do vencimento, e no domingo às 15h para baixar o relatório da semana.' : 'Receba um aviso um dia antes e outro no dia do vencimento.';
   const b = !podeAvisar() || Notification.permission === 'denied' ? '' : N.avisos ? '<div style="display:grid;gap:10px"><button class="sec" data-a="testaraviso">Mandar um teste</button><button class="sec" data-a="desligaravisos">Desligar avisos</button></div>' : '<button class="pri" data-a="ligaravisos">Ligar avisos</button>';
   return `<section><h2>Avisos de vencimento</h2><p class="sub" style="margin-bottom:10px">${t}</p>${b}</section>`;
 }
