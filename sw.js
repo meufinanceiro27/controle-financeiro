@@ -1,5 +1,5 @@
 // Faz o app abrir sem internet. Ao mudar o app, aumente a versão.
-const V = 'financeiro-v1';
+const V = 'financeiro-v2';
 const ARQ = ['./', 'index.html', 'app.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(ARQ.map(a => new Request(a, { cache: 'reload' })))).then(() => self.skipWaiting()));

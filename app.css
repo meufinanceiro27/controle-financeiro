@@ -15,7 +15,7 @@
 html{-webkit-text-size-adjust:100%}
 body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fundo);color:var(--tinta);
   padding-bottom:calc(84px + env(safe-area-inset-bottom));-webkit-tap-highlight-color:transparent}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
 button{background:none;border:0;cursor:pointer;touch-action:manipulation}
 :focus-visible{outline:3px solid var(--acao);outline-offset:2px}
 .n{font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -85,7 +85,8 @@ dialog form,dialog .corpo{padding:16px 16px calc(16px + env(safe-area-inset-bott
 label.c,fieldset{display:grid;gap:6px;border:0;padding:0;min-width:0}
 label.c>span,legend{font-size:.9rem;color:var(--tinta2);padding:0;margin-bottom:6px}
 label.c>span{margin:0}
-input:not([type=checkbox]),select{background:var(--campo);border:1.5px solid var(--linha);border-radius:12px;min-height:48px;padding:0 12px;width:100%;min-width:0}
+input:not([type=checkbox]),select,textarea{background:var(--campo);border:1.5px solid var(--linha);border-radius:12px;min-height:48px;padding:0 12px;width:100%;min-width:0}
+textarea{padding:12px;resize:vertical}
 input.grande{font-size:2rem;font-weight:700;min-height:64px;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 .lado{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .troca{display:grid;grid-template-columns:1fr 1fr;background:var(--campo);border-radius:14px;padding:4px}
