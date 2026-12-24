@@ -29,11 +29,12 @@ async function renovar(velho) {
   };
   return navigator.locks ? navigator.locks.request('financeiro-login', faz) : faz();
 }
-async function banco(caminho, op = {}) {
+const banco = (caminho, op) => comLogin('/rest/v1/financeiro' + caminho, op);
+async function comLogin(caminho, op = {}) {
   for (let i = 0; ; i++) {
     if (!N.sessao) throw new SemLogin();
     if (Date.now() > N.sessao.ate) await renovar(N.sessao.a);
-    const a = N.sessao.a, r = await pedir('/rest/v1/financeiro' + caminho, { ...op, headers: { Authorization: 'Bearer ' + a, ...op.headers } });
+    const a = N.sessao.a, r = await pedir(caminho, { ...op, headers: { Authorization: 'Bearer ' + a, ...op.headers } });
     if (r.st === 401 && i === 0) { await renovar(a); continue; }
     return r;
   }
@@ -55,13 +56,14 @@ function juntarLista(b, l, r) {
 }
 function juntar3(b, l, r) {
   const o = { ...r }, vale = (...ks) => { for (const k of ks) o[k] = (b ? ks.some(k => jt(l[k]) !== jt(b[k])) : r[k] == null) ? l[k] : r[k]; };
-  vale('saldoInicial', 'saldoData'); vale('cartao'); vale('meta'); vale('backup');
+  vale('saldoInicial', 'saldoData'); vale('meta'); vale('backup');
   o.limites = {};
   for (const k of new Set([...Object.keys(r.limites), ...Object.keys(l.limites)])) {
     const v = b ? (l.limites[k] !== b.limites[k] ? l.limites[k] : r.limites[k]) : r.limites[k] ?? l.limites[k];
     if (v) o.limites[k] = v;
   }
   o.guardado = juntarLista(b?.guardado, l.guardado, r.guardado);
+  o.cartoes = juntarLista(b?.cartoes, l.cartoes, r.cartoes);
   o.series = juntarLista(b?.series, l.series, r.series);
   o.cats = { s: juntarLista(b?.cats.s, l.cats.s, r.cats.s), e: juntarLista(b?.cats.e, l.cats.e, r.cats.e) };
   // A mesma conta fixa do mesmo mês não pode aparecer duas vezes; fica a que já foi paga.
@@ -155,6 +157,7 @@ async function entrar(f, email, senha) {
 async function sair() {
   clearTimeout(relogio);
   if (N.falta && !await sincronizar()) { fechar(); return avisar('Sem conexão. Espere salvar na internet antes de sair.'); }
+  await desligarAvisos(true);
   const a = N.sessao?.a;
   pedir('/auth/v1/logout?scope=local', { method: 'POST', headers: { Authorization: 'Bearer ' + a } }).catch(() => {});
   localStorage.removeItem(CHAVE); localStorage.removeItem(CHAVE_N);
@@ -166,6 +169,58 @@ function iniciarNuvem() {
   addEventListener('online', sincronizar);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar(); else if (N.falta) { clearTimeout(relogio); sincronizar(); } });
   addEventListener('storage', e => { if (e.key === CHAVE_N) lerN(); });
-  if (logado()) { sincronizar().then(() => { if (!S.iniciado && !folha.open) abrirSaldo(true); }); return true; }
+  if (logado()) { conferirAvisos(); sincronizar().then(() => { if (!S.iniciado && !folha.open) abrirSaldo(true); }); return true; }
   return false;
+}
+
+/* ---------- avisos de vencimento ---------- */
+const podeAvisar = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const TAB_AV = '/rest/v1/financeiro_avisos';
+const convite = () => logado() && podeAvisar() && !N.avisos && Notification.permission !== 'denied' ? `<button class="alerta" data-a="ligaravisos"><span>Ligue os avisos de vencimento</span>${I.dir}</button>` : '';
+function blocoAvisos() {
+  if (!logado()) return '';
+  const t = !podeAvisar() ? 'Abra o app pelo ícone instalado no celular para poder ligar os avisos.' : Notification.permission === 'denied' ? 'As notificações deste app estão bloqueadas no celular. Libere nas configurações do celular e volte aqui.' : N.avisos ? 'Ligados. Você recebe às 8h da manhã, um dia antes e no dia do vencimento.' : 'Receba um aviso um dia antes e outro no dia do vencimento.';
+  const b = !podeAvisar() || Notification.permission === 'denied' ? '' : N.avisos ? '<div style="display:grid;gap:10px"><button class="sec" data-a="testaraviso">Mandar um teste</button><button class="sec" data-a="desligaravisos">Desligar avisos</button></div>' : '<button class="pri" data-a="ligaravisos">Ligar avisos</button>';
+  return `<section><h2>Avisos de vencimento</h2><p class="sub" style="margin-bottom:10px">${t}</p>${b}</section>`;
+}
+const chaveBytes = c => Uint8Array.from(atob(c.replace(/-/g, '+').replace(/_/g, '/')), x => x.charCodeAt(0));
+async function inscrever() {
+  const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, n) => setTimeout(() => n(new Error('sw')), 10000))]);
+  let s = await reg.pushManager.getSubscription();
+  if (!s) {
+    const k = await pedir('/functions/v1/avisos');
+    if (!k.ok) throw new Error('chave');
+    s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveBytes(k.j.publica) });
+  }
+  const j = s.toJSON(), r = await comLogin(TAB_AV, { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }) });
+  if (!r.ok && r.st !== 409) throw new Error('guardar ' + r.st); // 409: este aparelho já estava guardado
+  N.avisos = j.endpoint; gravarN();
+}
+let ligando = false;
+async function ligarAvisos() {
+  if (ligando) return; ligando = true;
+  try {
+    if (await Notification.requestPermission() !== 'granted') { fechar(); desenhar(); return avisar('Você não deixou o app mandar avisos.'); }
+    await inscrever(); fechar(); desenhar(); await testarAviso();
+  } catch (e) { fechar(); avisar('Não consegui ligar os avisos. Confira a internet e tente de novo.'); }
+  finally { ligando = false; }
+}
+async function testarAviso() {
+  let ok = false;
+  try { const r = await comLogin('/functions/v1/avisos', { method: 'POST', body: '{"teste":true}' }); ok = r.ok && r.j.enviados > 0; } catch (e) {}
+  avisar(ok ? 'Avisos ligados. Mandei um teste para o seu celular' : 'O teste não saiu. Tente de novo daqui a pouco');
+}
+async function desligarAvisos(quieto) {
+  if (!N.avisos) return;
+  try {
+    await comLogin(TAB_AV + '?endpoint=eq.' + encodeURIComponent(N.avisos), { method: 'DELETE' });
+    await (await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription())?.unsubscribe();
+    N.avisos = null; gravarN();
+  } catch (e) { if (quieto !== true) avisar('Não consegui desligar. Confira a internet.'); return; }
+  if (quieto !== true) { fechar(); desenhar(); avisar('Avisos desligados'); }
+}
+// O celular às vezes troca o registro dos avisos sozinho: confere ao abrir.
+async function conferirAvisos() {
+  if (!N.avisos || !podeAvisar() || Notification.permission !== 'granted') return;
+  try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (!s || s.endpoint !== N.avisos) await inscrever(); } catch (e) {}
 }

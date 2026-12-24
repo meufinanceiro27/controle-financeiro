@@ -33,7 +33,7 @@ const CATS = {
 };
 const FORMAS = { pix: 'Pix', dinheiro: 'Dinheiro', debito: 'Débito', credito: 'Cartão de crédito', loja: 'Crediário da loja', boleto: 'Boleto' };
 const vazio = () => ({
-  v: 1, iniciado: false, saldoInicial: 0, saldoData: hoje(), cartao: null, limites: {}, backup: null, meta: null, guardado: [],
+  v: 2, iniciado: false, saldoInicial: 0, saldoData: hoje(), cartoes: [], limites: {}, backup: null, meta: null, guardado: [],
   cats: { s: CATS.s.map(([id, n, e]) => ({ id, n, e })), e: CATS.e.map(([id, n, e]) => ({ id, n, e })) }, series: [], itens: []
 });
 let S = vazio();
@@ -43,16 +43,17 @@ function conferir(o) {
   const D = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, M = /^\d{4}-(0[1-9]|1[0-2])$/, ID = /^[\w-]{1,40}$/;
   const ok = (c) => { if (!c) throw new Error('arquivo inválido'); };
   const int = n => Number.isSafeInteger(n);
-  ok(o && o.v === 1 && Array.isArray(o.itens) && Array.isArray(o.series) && o.cats);
+  ok(o && (o.v === 1 || o.v === 2) && Array.isArray(o.itens) && Array.isArray(o.series) && o.cats);
   const r = vazio();
   r.iniciado = true;
   ok(int(o.saldoInicial) && D.test(o.saldoData)); r.saldoInicial = o.saldoInicial; r.saldoData = o.saldoData;
-  if (o.cartao) { const { fecha, vence } = o.cartao; ok([fecha, vence].every(x => int(x) && x >= 1 && x <= 31)); r.cartao = { fecha, vence }; }
+  // A versão 1 tinha um cartão só.
+  r.cartoes = (o.cartoes || (o.cartao ? [{ id: 'principal', n: 'Cartão', ...o.cartao }] : [])).map(({ id, n, fecha, vence }) => { ok(ID.test(id) && [fecha, vence].every(x => int(x) && x >= 1 && x <= 31)); return { id, n: String(n).slice(0, 30) || 'Cartão', fecha, vence }; });
   for (const t of ['s', 'e']) { ok(Array.isArray(o.cats[t]) && o.cats[t].length); r.cats[t] = o.cats[t].map(c => { ok(ID.test(c.id)); return { id: c.id, n: String(c.n).slice(0, 40), e: String(c.e).slice(0, 8) }; }); }
   for (const [k, v] of Object.entries(o.limites || {})) { ok(ID.test(k) && int(v) && v > 0); r.limites[k] = v; }
   if (o.meta) { ok((o.meta.tipo === 'pct' || o.meta.tipo === 'val') && int(o.meta.v) && o.meta.v > 0); r.meta = { tipo: o.meta.tipo, v: o.meta.v }; }
   r.guardado = (o.guardado || []).map(g => { ok(ID.test(g.id) && D.test(g.data) && int(g.v) && g.v); return { id: g.id, data: g.data, v: g.v, fora: !!g.fora }; });
-  const base = x => { ok(ID.test(x.id) && (x.t === 's' || x.t === 'e') && ID.test(x.c) && int(x.v) && x.v > 0 && Object.hasOwn(FORMAS, x.f)); return { id: x.id, t: x.t, d: String(x.d ?? '').slice(0, 80), l: String(x.l ?? '').slice(0, 60), c: x.c, v: x.v, f: x.f }; };
+  const base = x => { ok(ID.test(x.id) && (x.t === 's' || x.t === 'e') && ID.test(x.c) && int(x.v) && x.v > 0 && Object.hasOwn(FORMAS, x.f)); return { id: x.id, t: x.t, d: String(x.d ?? '').slice(0, 80), l: String(x.l ?? '').slice(0, 60), c: x.c, v: x.v, f: x.f, ...(x.f === 'credito' && x.k && ID.test(x.k) ? { k: x.k } : {}) }; };
   r.series = o.series.map(x => { ok(int(x.dia) && x.dia >= 1 && x.dia <= 31 && M.test(x.ini) && M.test(x.ate) && (!x.fim || M.test(x.fim))); return { ...base(x), dia: x.dia, ini: x.ini, ate: x.ate, fim: x.fim || null }; });
   r.itens = o.itens.map(x => {
     ok(D.test(x.data) && D.test(x.venc) && (!x.pagoEm || D.test(x.pagoEm)));
@@ -86,18 +87,19 @@ function mudar(fn, msg) {
 
 /* ---------- regras ---------- */
 // Dia em que a fatura com esta compra vence.
-function vencFatura(data) {
-  if (!S.cartao) return data;
-  const { fecha, vence } = S.cartao;
+const cartaoDe = k => S.cartoes.find(c => c.id === k) || S.cartoes[0];
+function vencFatura(data, k) {
+  const c = cartaoDe(k); if (!c) return data;
+  const { fecha, vence } = c;
   let m = mesDe(data);
   if (+data.slice(8) >= Math.min(fecha, ultDia(m))) m = somaMes(m, 1);
   if (vence <= fecha) m = somaMes(m, 1);
   return noDia(m, vence);
 }
 function vencDe(i) {
-  if (i.f !== 'credito' || i.t === 'e' || !S.cartao) return i.data;
-  const v = vencFatura(i.data);
-  return i.grupo ? noDia(somaMes(mesDe(v), i.pi - 1), S.cartao.vence) : v;
+  if (i.f !== 'credito' || i.t === 'e' || !S.cartoes.length) return i.data;
+  const v = vencFatura(i.data, i.k);
+  return i.grupo ? noDia(somaMes(mesDe(v), i.pi - 1), cartaoDe(i.k).vence) : v;
 }
 // Cria os lançamentos das contas fixas até o mês pedido.
 function garantir(ate) {
@@ -107,7 +109,7 @@ function garantir(ate) {
     while (s.ate < lim) {
       s.ate = somaMes(s.ate, 1); mudou = true;
       if (s.ate < s.ini) continue;
-      const i = { id: `${s.id.slice(0, 32)}-${s.ate}`, t: s.t, d: s.d, l: s.l, c: s.c, v: s.v, f: s.f, data: noDia(s.ate, s.dia), venc: '', pagoEm: null, serie: s.id };
+      const i = { id: `${s.id.slice(0, 32)}-${s.ate}`, t: s.t, d: s.d, l: s.l, c: s.c, v: s.v, f: s.f, k: s.k, data: noDia(s.ate, s.dia), venc: '', pagoEm: null, serie: s.id };
       i.venc = vencDe(i); S.itens.push(i);
     }
   }
@@ -165,7 +167,7 @@ function heroi() {
 function telaInicio() {
   const h = hoje(), l = doMes(mes), E = l.filter(i => i.t === 'e'), G = l.filter(i => i.t === 's');
   const falta = x => { const f = soma(x.filter(i => !i.pagoEm)); return f; };
-  let o = avisoNuvem();
+  let o = avisoNuvem() + convite();
   const atras = S.itens.filter(i => i.t === 's' && !i.pagoEm && i.venc < h);
   const perto = S.itens.filter(i => i.t === 's' && !i.pagoEm && i.venc >= h && difDias(h, i.venc) <= 3);
   if (atras.length) o += `<button class="alerta" data-a="verabertas"><span>Atrasado: <span class="n">${rs(soma(atras))}</span> para pagar</span>${I.dir}</button>`;
@@ -212,17 +214,20 @@ function listaLanc() {
   const g = {}; for (const i of l) (g[i.venc] ||= []).push(i);
   return Object.entries(g).map(([d, x]) => `<section><div class="dia"><span>${d === hoje() ? 'Hoje' : new Date(+d.slice(0, 4), d.slice(5, 7) - 1, +d.slice(8)).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric' })}</span></div><div class="lista">${x.map(i => linhaItem(i)).join('')}</div></section>`).join('');
 }
-// Junta as compras do cartão em uma fatura por vencimento.
+// Junta as compras do cartão em uma fatura por cartão e vencimento.
+const chaveFat = i => i.venc + '|' + (cartaoDe(i.k)?.id || '');
+const nomeFat = v => { const n = cartaoDe(v.split('|')[1])?.n || 'Cartão'; return n === 'Cartão' ? 'Fatura do cartão' : `Fatura ${n}`; };
+const daFatura = v => S.itens.filter(i => i.t === 's' && i.f === 'credito' && !i.pagoEm && chaveFat(i) === v);
 function agrupar(l) {
   const f = {}, o = [];
-  for (const i of l) if (i.t === 's' && i.f === 'credito' && S.cartao) (f[i.venc] ||= []).push(i); else o.push({ venc: i.venc, i });
-  for (const [venc, x] of Object.entries(f)) o.push({ venc, x });
+  for (const i of l) if (i.t === 's' && i.f === 'credito' && S.cartoes.length) (f[chaveFat(i)] ||= []).push(i); else o.push({ venc: i.venc, i });
+  for (const [k, x] of Object.entries(f)) o.push({ venc: x[0].venc, k, x });
   return o.sort((a, b) => a.venc.localeCompare(b.venc));
 }
 function telaContas() {
   const h = hoje(), ab = S.itens.filter(i => !i.pagoEm);
   const linhas = l => agrupar(l).map(g => g.x
-    ? `<div class="par"><button class="item" data-a="fatura" data-v="${g.venc}"><span class="emo">💳</span><span class="txt"><b>Fatura do cartão</b><span class="sub">vence ${dm(g.venc)}, ${g.x.length} ${g.x.length > 1 ? 'compras' : 'compra'}</span><b class="n">${rs(soma(g.x))}</b></span></button><button class="mini" data-a="pagarfat" data-v="${g.venc}">Paguei</button></div>`
+    ? `<div class="par"><button class="item" data-a="fatura" data-v="${esc(g.k)}"><span class="emo">💳</span><span class="txt"><b>${esc(nomeFat(g.k))}</b><span class="sub">vence ${dm(g.venc)}, ${g.x.length} ${g.x.length > 1 ? 'compras' : 'compra'}</span><b class="n">${rs(soma(g.x))}</b></span></button><button class="mini" data-a="pagarfat" data-v="${esc(g.k)}">Paguei</button></div>`
     : `<div class="par"><button class="item" data-a="editar" data-v="${esc(g.i.id)}"><span class="emo">${esc(cat(g.i.t, g.i.c).e)}</span><span class="txt"><b>${esc(titulo(g.i))}</b><span class="sub">${g.i.t === 's' ? 'vence' : 'previsto'} ${dm(g.i.venc)}${g.i.pn ? `, parcela ${g.i.pi} de ${g.i.pn}` : ''}</span><b class="n">${rs(g.i.v)}</b></span></button><button class="mini" data-a="pagar" data-v="${esc(g.i.id)}">${g.i.t === 's' ? 'Paguei' : 'Recebi'}</button></div>`).join('');
   const bloco = (n, l) => l.length ? `<section><div class="dia"><h2 style="margin:0;color:var(--tinta)">${n}</h2><b class="n">${rs(soma(l))}</b></div><div class="lista">${linhas(l)}</div></section>` : '';
   const atr = ab.filter(i => i.t === 's' && i.venc < h), ven = ab.filter(i => i.t === 's' && i.venc >= h && mesDe(i.venc) === mes);
@@ -309,9 +314,9 @@ function avisar(msg, desfazer) {
 let F = null; // formulário aberto
 function abrirForm(i, serie) {
   const h = hoje();
-  F = i ? { modo: 'item', id: i.id, t: i.t, c: i.c, f: i.f, v: i.v, d: i.d, l: i.l || '', data: i.data, pago: !!i.pagoEm, rep: 'nao', n: 2, tocouPago: true, grupo: i.serie || i.grupo, serie: i.serie, pn: i.pn, pi: i.pi }
-    : serie ? { modo: 'serie', id: serie.id, t: serie.t, c: serie.c, f: serie.f, v: serie.v, d: serie.d, l: serie.l || '', dia: serie.dia }
-      : { modo: 'novo', t: 's', c: '', f: 'pix', v: 0, d: '', l: '', data: h, pago: true, rep: 'nao', n: 2, tocouPago: false };
+  F = i ? { modo: 'item', id: i.id, t: i.t, c: i.c, f: i.f, k: cartaoDe(i.k)?.id, v: i.v, d: i.d, l: i.l || '', data: i.data, pago: !!i.pagoEm, rep: 'nao', n: 2, tocouPago: true, grupo: i.serie || i.grupo, serie: i.serie, pn: i.pn, pi: i.pi }
+    : serie ? { modo: 'serie', id: serie.id, t: serie.t, c: serie.c, f: serie.f, k: cartaoDe(serie.k)?.id, v: serie.v, d: serie.d, l: serie.l || '', dia: serie.dia }
+      : { modo: 'novo', t: 's', c: '', f: 'pix', k: S.cartoes[0]?.id, v: 0, d: '', l: '', data: h, pago: true, rep: 'nao', n: 2, tocouPago: false };
   desenharForm();
   if (F.modo === 'novo') $('#v').focus();
 }
@@ -330,16 +335,17 @@ function desenharForm() {
   const cred = F.f === 'credito' && F.t === 's', novo = F.modo === 'novo', serie = F.modo === 'serie';
   const pil = (l, campo, val) => l.map(([k, n]) => `<button type="button" class="pilula" data-a="campo" data-c="${campo}" data-v="${esc(k)}" aria-pressed="${val === k}">${esc(n)}</button>`).join('');
   const parc = F.rep === 'parc' || !!F.pn;
-  const formas = parc ? [['credito', 'No cartão de crédito'], ['loja', 'Na loja mesmo']] : Object.entries(FORMAS).filter(([k]) => k !== 'loja' && (F.t === 's' || k !== 'credito'));
+  const formas = parc ? [['credito', 'No cartão de crédito'], ['loja', 'Na loja mesmo']] : Object.entries(FORMAS).filter(([k]) => (k !== 'loja' || F.f === 'loja') && (F.t === 's' || k !== 'credito'));
   const lojas = [...new Set(S.itens.map(i => i.l).filter(Boolean))].slice(-60);
   abrirManter(`<form novalidate>${cab(novo ? 'Lançar' : serie ? 'Repete todo mês' : 'Editar')}
     ${novo ? `<div class="troca"><button type="button" data-a="campo" data-c="t" data-v="s" aria-pressed="${F.t === 's'}">Gastei</button><button type="button" class="te" data-a="campo" data-c="t" data-v="e" aria-pressed="${F.t === 'e'}">Recebi</button></div>` : ''}
     <label class="c"><span>${F.rep === 'parc' ? 'Valor total da compra' : 'Valor'}</span><input id="v" class="grande" inputmode="numeric" autocomplete="off" value="${rs(F.v)}"></label>
     <fieldset><legend>Categoria</legend><div class="pilulas">${pil(S.cats[F.t].map(c => [c.id, `${c.e} ${c.n}`]), 'c', F.c)}</div></fieldset>
     ${novo ? `<fieldset><legend>${F.t === 's' ? 'À vista, parcelado ou todo mês?' : 'Repete?'}</legend><div class="pilulas">${pil([['nao', F.t === 's' ? 'À vista' : 'Só desta vez'], ...(F.t === 's' ? [['parc', 'Parcelado']] : []), ['mes', 'Todo mês']], 'rep', F.rep)}</div></fieldset>` : ''}
-    ${F.rep === 'parc' ? `<label class="c"><span>Número de parcelas</span><input id="n" type="number" inputmode="numeric" min="2" max="120" value="${F.n || ''}"></label><p class="dica" id="dparc"></p>` : ''}
+    ${F.rep === 'parc' ? `<label class="c"><span>Número de parcelas</span><input id="n" type="number" inputmode="numeric" min="1" max="120" value="${F.n || ''}"></label><p class="dica" id="dparc"></p>` : ''}
     <fieldset><legend>${parc ? 'Parcelei onde?' : F.t === 's' ? 'Como paguei' : 'Como recebi'}</legend><div class="pilulas">${pil(formas, 'f', F.f)}</div></fieldset>
-    ${cred ? (S.cartao ? (serie ? '' : `<p class="dica" id="dfat"></p>`) : `<div class="dica">Para saber em qual fatura a compra entra, informe uma vez só:<div class="lado" style="margin-top:10px"><label class="c"><span>Dia que fecha</span><input id="fecha" type="number" inputmode="numeric" min="1" max="31" value="${F.fecha || ''}"></label><label class="c"><span>Dia que vence</span><input id="vence" type="number" inputmode="numeric" min="1" max="31" value="${F.vence || ''}"></label></div></div>`) : ''}
+    ${cred && S.cartoes.length > 1 ? `<fieldset><legend>Qual cartão?</legend><div class="pilulas">${pil(S.cartoes.map(c => [c.id, c.n]), 'k', F.k)}</div></fieldset>` : ''}
+    ${cred ? (S.cartoes.length ? (serie ? '' : `<p class="dica" id="dfat"></p>`) : `<div class="dica">Para saber em qual fatura a compra entra, informe uma vez só:<div class="lado" style="margin-top:10px"><label class="c"><span>Dia que fecha</span><input id="fecha" type="number" inputmode="numeric" min="1" max="31" value="${F.fecha || ''}"></label><label class="c"><span>Dia que vence</span><input id="vence" type="number" inputmode="numeric" min="1" max="31" value="${F.vence || ''}"></label></div></div>`) : ''}
     ${serie ? `<label class="c"><span>Dia do mês</span><input id="dia" type="number" inputmode="numeric" min="1" max="31" value="${F.dia}"></label>`
       : `<label class="c"><span>${cred ? 'Dia da compra' : F.rep === 'parc' ? 'Dia da primeira parcela' : F.pn ? 'Dia que vence' : 'Dia'}</span><input id="data" type="date" value="${esc(F.data)}"></label>`}
     ${F.t === 's' ? `<label class="c"><span>Loja ou lugar (se quiser)</span><input id="l" maxlength="60" autocomplete="off" list="lojas" value="${esc(F.l)}"><datalist id="lojas">${lojas.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>` : ''}
@@ -355,8 +361,8 @@ function desenharForm() {
 function abrirManter(html) { const y = folha.scrollTop; abrir(html); folha.scrollTop = y; }
 function dicas() {
   const a = $('#dparc'), b = $('#dfat');
-  if (a) a.textContent = F.n >= 2 && F.v ? `${F.n} parcelas de ${rs(Math.floor(F.v / F.n))}` : 'Informe o valor total e o número de parcelas.';
-  if (b) b.textContent = F.data ? `Entra na fatura que vence em ${dm(vencFatura(F.data))}. Quando pagar a fatura, marque em Contas; não lance a fatura de novo.` : '';
+  if (a) a.textContent = F.n >= 1 && F.v ? `${F.n} ${F.n > 1 ? 'parcelas' : 'parcela'} de ${rs(Math.floor(F.v / F.n))}` : 'Informe o valor total e o número de parcelas.';
+  if (b) b.textContent = F.data ? `Entra na fatura que vence em ${dm(vencFatura(F.data, F.k))}. Quando pagar a fatura, marque em Contas; não lance a fatura de novo.` : '';
 }
 const parcAberto = () => F.rep === 'parc' || !!F.pn;
 function salvarForm() {
@@ -367,14 +373,14 @@ function salvarForm() {
   const cred = F.f === 'credito' && F.t === 's', d31 = x => Number.isInteger(x) && x >= 1 && x <= 31;
   if (F.modo !== 'serie' && !/^20\d\d-\d\d-\d\d$/.test(F.data)) return erro('Coloque o dia.');
   if (F.modo === 'serie' && !d31(F.dia)) return erro('O dia vai de 1 a 31.');
-  if (cred && !S.cartao && !(d31(F.fecha) && d31(F.vence))) return erro('Coloque o dia que o cartão fecha e o dia que vence.');
+  if (cred && !S.cartoes.length && !(d31(F.fecha) && d31(F.vence))) return erro('Coloque o dia que o cartão fecha e o dia que vence.');
   if (parcAberto() && F.f !== 'credito' && F.f !== 'loja') return erro('Diga se parcelou no cartão ou na loja.');
-  if (F.rep === 'parc' && !(F.n >= 2 && F.n <= 120)) return erro('O número de parcelas vai de 2 a 120.');
+  if (F.rep === 'parc' && !(F.n >= 1 && F.n <= 120)) return erro('O número de parcelas vai de 1 a 120.');
   if (F.rep === 'parc' && F.v < F.n) return erro('O valor é pequeno demais para dividir.');
   let msg = 'Salvo';
   const fez = mudar(() => {
-    if (cred && !S.cartao) S.cartao = { fecha: F.fecha, vence: F.vence };
-    const base = { t: F.t, c: F.c, f: F.f, d: F.d, l: F.t === 's' ? F.l : '' }, h = hoje();
+    if (cred && !S.cartoes.length) S.cartoes.push({ id: 'principal', n: 'Cartão', fecha: F.fecha, vence: F.vence });
+    const base = { t: F.t, c: F.c, f: F.f, k: cred ? cartaoDe(F.k).id : undefined, d: F.d, l: F.t === 's' ? F.l : '' }, h = hoje();
     const pagoEm = i => i.venc < h ? i.venc : h;
     if (F.modo === 'novo') {
       if (F.rep === 'mes') {
@@ -429,12 +435,12 @@ function abrirCat(id) {
     ${l.length ? `<h2 style="margin:8px 0 -8px">Gastos em ${nomeMes(mes)}</h2><div class="lista">${l.map(i => linhaItem(i)).join('')}</div>` : ''}</form>`);
 }
 function abrirAjustes() {
-  const c = S.cartao;
-  abrir(`<div class="corpo">${cab('Ajustes')}${blocoNuvem()}
+  const cartao = c => `<form data-f="cartao" data-v="${esc(c?.id || '')}" style="padding:0" novalidate>${c ? '' : '<h2 style="margin:0">Adicionar cartão</h2>'}<label class="c"><span>Nome do cartão</span><input id="cn" maxlength="30" autocomplete="off" placeholder="Ex.: Nubank" value="${esc(c?.n || '')}"></label><div class="lado"><label class="c"><span>Dia que fecha</span><input id="fecha" type="number" inputmode="numeric" min="1" max="31" value="${c?.fecha || ''}"></label><label class="c"><span>Dia que vence</span><input id="vence" type="number" inputmode="numeric" min="1" max="31" value="${c?.vence || ''}"></label></div><button class="sec">${c ? 'Salvar cartão' : 'Adicionar cartão'}</button></form>`;
+  abrir(`<div class="corpo">${cab('Ajustes')}${blocoNuvem()}${blocoAvisos()}
     <section><h2>Cópia dos dados</h2><p class="sub" style="margin-bottom:10px">${logado() ? 'Uma cópia a mais, por segurança.' : 'Seus dados ficam só neste celular. Se ele quebrar ou se você apagar o app, só a cópia traz tudo de volta.'} Mande para o seu WhatsApp ou e-mail.</p>
       <div style="display:grid;gap:10px"><button class="pri" data-a="backup">Guardar uma cópia</button><button class="sec" data-a="restaurar">Trazer de um arquivo</button><button class="sec" data-a="colar">Colar meu link</button></div>
       <p class="sub" style="margin-top:8px">${S.backup ? `Última cópia: ${dm(S.backup)}/${S.backup.slice(0, 4)}` : 'Nenhuma cópia feita ainda.'}</p><input id="arq" type="file" accept=".json,application/json" hidden></section>
-    <form data-f="cartao" style="padding:0" novalidate><h2 style="margin:0">Cartão de crédito</h2><div class="lado"><label class="c"><span>Dia que fecha</span><input id="fecha" type="number" inputmode="numeric" min="1" max="31" value="${c?.fecha || ''}"></label><label class="c"><span>Dia que vence</span><input id="vence" type="number" inputmode="numeric" min="1" max="31" value="${c?.vence || ''}"></label></div><button class="sec">Salvar cartão</button></form>
+    ${S.cartoes.length ? '<h2 style="margin:0">Cartões de crédito</h2>' : ''}${S.cartoes.map(cartao).join('')}${cartao()}
     <form data-f="novacat" style="padding:0" novalidate><h2 style="margin:0">Nova categoria</h2><input id="ncat" maxlength="40" placeholder="Nome" aria-label="Nome da categoria" autocomplete="off"><select id="tcat" aria-label="Tipo"><option value="s">De gasto</option><option value="e">De entrada</option></select><button class="sec">Criar categoria</button></form>
   </div>`);
 }
@@ -494,7 +500,7 @@ function juntar(n) {
   const novos = falta(S.itens, n.itens).filter(i => !i.serie || !S.series.some(s => s.id === i.serie));
   for (const t of ['s', 'e']) S.cats[t].push(...falta(S.cats[t], n.cats[t]));
   S.series.push(...falta(S.series, n.series)); S.itens.push(...novos); S.guardado.push(...falta(S.guardado, n.guardado));
-  S.cartao ||= n.cartao; S.meta ||= n.meta; S.limites = { ...n.limites, ...S.limites };
+  S.cartoes.push(...falta(S.cartoes, n.cartoes)); S.meta ||= n.meta; S.limites = { ...n.limites, ...S.limites };
   for (const i of novos) if (!i.pagoEm) i.venc = vencDe(i);
   return novos.length;
 }
@@ -506,15 +512,15 @@ const acoes = {
   apagarg: v => { fechar(); mudar(() => { S.guardado = S.guardado.filter(g => g.id !== v); }, 'Apagado'); },
   ant: () => { if (noAno()) { ano--; colSel = null; } else mes = somaMes(mes, -1); desenhar(); },
   prox: () => { const lim = +hoje().slice(0, 4) + 5; if (noAno()) { if (ano < lim) ano++; colSel = null; } else if (mes < `${lim}-12`) mes = somaMes(mes, 1); desenhar(); },
-  novo: () => abrirForm(), fechar, ajustes: abrirAjustes, saldo: () => abrirSaldo(false), cat: abrirCat, backup, colar: abrirColar, entrar: abrirEntrar, sair, restaurar: () => $('#arq').click(),
+  novo: () => abrirForm(), fechar, ajustes: abrirAjustes, saldo: () => abrirSaldo(false), cat: abrirCat, backup, colar: abrirColar, entrar: abrirEntrar, sair, ligaravisos: ligarAvisos, testaraviso: testarAviso, desligaravisos: desligarAvisos, restaurar: () => $('#arq').click(),
   verabertas: () => { mes = mesDe(hoje()); const p = S.itens.filter(i => i.t === 's' && !i.pagoEm).map(i => i.venc).sort()[0]; if (p && mesDe(p) > mes) mes = mesDe(p); acoes.aba('contas'); },
   juntar: () => { const n = recebido; let q = 0; fechar(); if (mudar(() => { q = juntar(n); }, 'Pronto')) $('#aviso span').textContent = q ? `${q} lançamentos acrescentados` : 'Você já tinha tudo desse arquivo'; },
   trocar: () => { const n = recebido; fechar(); mudar(() => { S = n; }, 'Pronto, suas contas estão no app'); navigator.storage?.persist?.(); },
   filtro: v => { filtro = v; desenhar(); }, col: v => { colSel = +v; desenhar(); },
   editar: v => abrirForm(S.itens.find(i => i.id === v)), serie: v => abrirForm(null, S.series.find(s => s.id === v)),
   pagar: v => { const i = S.itens.find(x => x.id === v); mudar(() => { i.pagoEm = hoje(); }, i.t === 's' ? 'Marcado como pago' : 'Marcado como recebido'); },
-  pagarfat: v => mudar(() => { for (const i of S.itens) if (i.t === 's' && i.f === 'credito' && i.venc === v && !i.pagoEm) i.pagoEm = hoje(); }, 'Fatura marcada como paga'),
-  fatura: v => { const l = S.itens.filter(i => i.t === 's' && i.f === 'credito' && i.venc === v && !i.pagoEm); abrir(`<div class="corpo">${cab(`Fatura de ${dm(v)}`)}<div class="lista">${l.map(i => linhaItem(i)).join('')}</div></div>`); },
+  pagarfat: v => mudar(() => { for (const i of daFatura(v)) i.pagoEm = hoje(); }, 'Fatura marcada como paga'),
+  fatura: v => { const l = daFatura(v); abrir(`<div class="corpo">${cab(`${esc(nomeFat(v))}, ${dm(v)}`)}<div class="lista">${l.map(i => linhaItem(i)).join('')}</div></div>`); },
   campo: (v, b) => {
     lerForm(); const c = b.dataset.c; F[c] = v;
     if (c === 't') { F.c = ''; if (v === 'e') { if (F.f === 'credito') F.f = 'pix'; if (F.rep === 'parc') F.rep = 'nao'; } }
@@ -582,7 +588,9 @@ document.addEventListener('submit', e => {
   } else if (f.dataset.f === 'cartao') {
     const a = +q('fecha').value, b = +q('vence').value;
     if (![a, b].every(x => Number.isInteger(x) && x >= 1 && x <= 31)) return avisarNaFolha(f, 'Os dias vão de 1 a 31.');
-    fechar(); mudar(() => { S.cartao = { fecha: a, vence: b }; for (const i of S.itens) if (!i.pagoEm && i.f === 'credito') i.venc = vencDe(i); }, 'Cartão salvo');
+    const n = q('cn').value.trim(), id = f.dataset.v;
+    if (!n) return avisarNaFolha(f, 'Coloque o nome do cartão.');
+    fechar(); mudar(() => { const c = S.cartoes.find(x => x.id === id), novo = { id: id || novoId(), n, fecha: a, vence: b }; if (c) Object.assign(c, novo); else S.cartoes.push(novo); for (const i of S.itens) if (!i.pagoEm && i.f === 'credito') i.venc = vencDe(i); }, 'Cartão salvo');
   } else if (f.dataset.f === 'novacat') {
     const n = q('ncat').value.trim(), t = q('tcat').value;
     if (!n) return avisarNaFolha(f, 'Coloque o nome da categoria.');
@@ -597,8 +605,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && di
 
 carregar(); lerN();
 desenhar();
-const comLogin = iniciarNuvem();
-if (location.hash.includes('d=')) abrirDoLink(); else if (temNuvem() && !comLogin) abrirEntrar(); else if (!S.iniciado && !comLogin) abrirSaldo(true);
+const jaEntrou = iniciarNuvem();
+if (location.hash.includes('d=')) abrirDoLink(); else if (temNuvem() && !jaEntrou) abrirEntrar(); else if (!S.iniciado && !jaEntrou) abrirSaldo(true);
 addEventListener('hashchange', () => { if (location.hash.includes('d=')) abrirDoLink(); });
 // Versão nova do app: recarrega sozinho, se não houver nada aberto.
 if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!folha.open) location.reload(); });
